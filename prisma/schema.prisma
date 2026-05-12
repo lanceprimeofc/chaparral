@@ -1,0 +1,398 @@
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ═══════════════════════════════════════════════
+// USUÁRIOS E AUTENTICAÇÃO
+// ═══════════════════════════════════════════════
+
+model Usuario {
+  id        Int    @id @default(autoincrement())
+  nome      String
+  login     String @unique
+  senha     String
+  perfil    String @default("user")
+  matricula String?
+
+  @@index([matricula])
+  @@map("usuarios")
+}
+
+// ═══════════════════════════════════════════════
+// CLIENTES E VEÍCULOS
+// ═══════════════════════════════════════════════
+
+model Cliente {
+  id               Int       @id @default(autoincrement())
+  nome             String
+  telefone         String?
+  cpfCnpj          String?   @unique @map("cpf_cnpj")
+  endereco         String?
+  email            String?
+  telefoneWhatsapp String?   @map("telefone_whatsapp")
+  veiculos         Veiculo[]
+
+  @@index([nome])
+  @@index([cpfCnpj])
+  @@map("clientes")
+}
+
+model Veiculo {
+  id        Int            @id @default(autoincrement())
+  clienteId Int            @map("cliente_id")
+  placa     String
+  modelo    String
+  motor     String
+  ano       String
+  cliente   Cliente        @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  ordens    OrdemServico[]
+
+  @@index([placa])
+  @@index([clienteId])
+  @@map("veiculos")
+}
+
+// ═══════════════════════════════════════════════
+// EQUIPE
+// ═══════════════════════════════════════════════
+
+model Funcionario {
+  matricula      String    @id
+  nome           String
+  apelido        String?
+  cpf            String
+  cargo          String
+  status         String    @default("Ativo")
+  dataAdmissao   DateTime? @map("data_admissao")
+  dataNascimento DateTime? @map("data_nascimento")
+  ordens         OrdemServico[]
+
+  @@map("funcionarios")
+}
+
+// ═══════════════════════════════════════════════
+// ESTOQUE / CATÁLOGO
+// ═══════════════════════════════════════════════
+
+model Produto {
+  id            Int              @id @default(autoincrement())
+  categoria     String
+  codigo        String?
+  fornecedor    String?
+  descricao     String
+  varejo        Float?
+  promo         Float?
+  balcao        Float?
+  atacado       Float?
+  frota         Float?
+  estoque       Int              @default(0)
+  estoqueMinimo Int              @default(5) @map("estoque_minimo")
+  unidade       String           @default("UN")
+  itens         OrdemServicoItem[]
+
+  @@index([descricao])
+  @@index([categoria])
+  @@index([codigo])
+  @@map("produtos")
+}
+
+// ═══════════════════════════════════════════════
+// ORDEM DE SERVIÇO (EXPANDIDA)
+// ═══════════════════════════════════════════════
+
+model OrdemServico {
+  id              Int       @id @default(autoincrement())
+  dataOs          DateTime  @default(now()) @map("data_os")
+  veiculoId       Int       @map("veiculo_id")
+  kmAtual         Int       @map("km_atual")
+  kmProximo       Int?      @map("km_proximo")
+  matricula       String
+  tabelaPreco     String    @map("tabela_preco")
+  situacao        String    @default("Aberta") // Aberta | Finalizada | Cancelada
+  observacoes     String?
+  previsaoRetorno DateTime? @map("previsao_retorno")
+
+  // Campos novos — OS digitalizada
+  tipoKm          String    @default("NORMAL") @map("tipo_km") // NORMAL | SEVERO
+  quantOleo       Float?    @map("quant_oleo")
+  lubrificador    String?
+  revisor         String?
+  chaveiro        String?
+  horarioEntrada  String?   @map("horario_entrada")
+  horarioSaida    String?   @map("horario_saida")
+  luzOleo         String?   @map("luz_oleo")        // APAGOU | NAO_APAGOU
+  oleoRecomendado Boolean?  @map("oleo_recomendado")
+  formaPagamento  String?   @map("forma_pagamento") // D | CD | CC | BL | NT | PIX
+  desconto        Float?    @default(0)
+
+  // Controle de Fluxo Interno
+  statusFluxo     String    @default("ABERTA") @map("status_fluxo") // ABERTA | EM_SEPARACAO | AGUARDANDO_CONFERENCIA | EM_EXECUCAO | FINALIZADA
+  separadoPor     String?   @map("separado_por")
+  conferidoPor    String?   @map("conferido_por")
+  revisadoPor     String?   @map("revisado_por")
+  dataConferencia DateTime? @map("data_conferencia")
+
+  // Bloqueio pós-finalização
+  bloqueada       Boolean   @default(false)
+  bloqueadaEm     DateTime? @map("bloqueada_em")
+  bloqueadaPor    Int?      @map("bloqueada_por")
+
+  // Relações
+  veiculo         Veiculo            @relation(fields: [veiculoId], references: [id])
+  funcionario     Funcionario        @relation(fields: [matricula], references: [matricula])
+  itens           OrdemServicoItem[]
+  checklist       ChecklistItemOS[]
+  ocorrencias     OcorrenciaOS[]
+  pontuacoes      PontuacaoOS[]
+
+  @@index([dataOs])
+  @@index([situacao])
+  @@index([veiculoId])
+  @@index([matricula])
+  @@map("ordens_servico")
+}
+
+model OrdemServicoItem {
+  id          Int          @id @default(autoincrement())
+  osId        Int          @map("os_id")
+  produtoId   Int          @map("produto_id")
+  quantidade  Float
+  valorUnit   Float        @map("valor_unit")
+  tabelaUsada String       @map("tabela_usada")
+  ordem       OrdemServico @relation(fields: [osId], references: [id], onDelete: Cascade)
+  produto     Produto      @relation(fields: [produtoId], references: [id])
+
+  @@index([osId])
+  @@index([produtoId])
+  @@map("os_itens")
+}
+
+// ═══════════════════════════════════════════════
+// CHECKLIST DE INSPEÇÃO (Frente da OS)
+// ═══════════════════════════════════════════════
+
+model ChecklistItemOS {
+  id              Int     @id @default(autoincrement())
+  osId            Int     @map("os_id")
+  itemNome        String  @map("item_nome")
+  ordemExibicao   Int     @default(0) @map("ordem_exibicao")
+
+  // Solicitados pelo cliente
+  solicitadoND    Boolean @default(false) @map("sol_nd")
+  solicitadoTR    Boolean @default(false) @map("sol_tr")
+  solicitadoIN    Boolean @default(false) @map("sol_in")
+
+  // Realizados pelo mecânico
+  realizadoND     Boolean @default(false) @map("real_nd")
+  realizadoTR     Boolean @default(false) @map("real_tr")
+  realizadoOK     Boolean @default(false) @map("real_ok")
+
+  ordem           OrdemServico @relation(fields: [osId], references: [id], onDelete: Cascade)
+
+  @@map("checklist_itens_os")
+  @@index([osId])
+  @@unique([osId, itemNome])
+}
+
+// ═══════════════════════════════════════════════
+// OCORRÊNCIAS DE VERIFICAÇÃO (Verso da OS)
+// ═══════════════════════════════════════════════
+
+model OcorrenciaOS {
+  id           Int          @id @default(autoincrement())
+  osId         Int          @map("os_id")
+  descricao    String
+  marcado      Boolean      @default(false)
+  observacao   String?
+
+  ordem        OrdemServico @relation(fields: [osId], references: [id], onDelete: Cascade)
+
+  @@map("ocorrencias_os")
+  @@index([osId])
+  @@unique([osId, descricao])
+}
+
+// ═══════════════════════════════════════════════
+// GAMIFICAÇÃO / PONTUAÇÃO
+// ═══════════════════════════════════════════════
+
+model TabelaPontuacao {
+  id           Int    @id @default(autoincrement())
+  servico      String @unique
+  pontosTR     Int    @default(0) @map("pontos_tr")
+  pontosOK     Int    @default(0) @map("pontos_ok")
+  categoria    String @default("servico") // servico | tipo_veiculo | extra
+
+  @@map("tabela_pontuacao")
+}
+
+model PontuacaoOS {
+  id            Int      @id @default(autoincrement())
+  osId          Int      @unique @map("os_id")
+  matricula     String
+  pontosTotal   Int      @map("pontos_total")
+  detalhamento  Json
+  calculadoEm   DateTime @default(now()) @map("calculado_em")
+  mesRef        String   @map("mes_ref") // "2026-04"
+
+  ordem         OrdemServico @relation(fields: [osId], references: [id], onDelete: Cascade)
+
+  @@map("pontuacoes_os")
+  @@index([matricula, mesRef])
+  @@index([mesRef])
+}
+
+// ═══════════════════════════════════════════════
+// TABELAS AUXILIARES (Lookups das planilhas Excel)
+// ═══════════════════════════════════════════════
+
+model TipoOleo {
+  id            Int    @id @default(autoincrement())
+  nome          String @unique
+  classificacao Int    @default(0)
+  @@map("tipos_oleo")
+}
+
+model ClassificacaoVeiculo {
+  id        Int     @id @default(autoincrement())
+  tipo      String  @unique
+  definicao String?
+  @@map("classificacoes_veiculo")
+}
+
+model TipoFluido {
+  id            Int    @id @default(autoincrement())
+  nome          String @unique
+  classificacao Int    @default(0)
+  @@map("tipos_fluido")
+}
+
+model ClassificacaoAPI {
+  id            Int    @id @default(autoincrement())
+  qualidade     String @unique
+  classificacao Int    @default(0)
+  @@map("classificacoes_api")
+}
+
+model ClassificacaoSAE {
+  id            Int    @id @default(autoincrement())
+  sae           String @unique
+  classificacao Int    @default(0)
+  @@map("classificacoes_sae")
+}
+
+model Combustivel {
+  id   Int    @id @default(autoincrement())
+  nome String @unique
+  @@map("combustiveis")
+}
+
+model MarcaVeiculo {
+  id   Int    @id @default(autoincrement())
+  nome String @unique
+  @@map("marcas_veiculo")
+}
+
+model TipoTransmissao {
+  id   Int    @id @default(autoincrement())
+  nome String @unique
+  @@map("tipos_transmissao")
+}
+
+// ═══════════════════════════════════════════════
+// ESPECIFICAÇÕES TÉCNICAS DE VEÍCULOS (EXPANDIDA)
+// ═══════════════════════════════════════════════
+
+model EspecificacaoVeiculo {
+  id                Int     @id @default(autoincrement())
+  montadora         String
+  modeloRef         String  @map("modelo_ref")
+  motorRef          String  @map("motor_ref")
+  anoInicio         Int     @map("ano_inicio")
+  anoFim            Int?    @map("ano_fim")
+  tipoVeiculo       String  @default("Passeio") @map("tipo_veiculo")
+  combustivel       String?
+
+  // Óleo do Cárter
+  apiSpec           String? @map("api_spec")
+  saeSpec           String? @map("sae_spec")
+  viscosidade       String
+  tipoOleo          String? @map("tipo_oleo")
+  litrosCarter      Float   @map("litros_carter")
+
+  // KMs de troca
+  kmNormal          Int     @default(10000) @map("km_normal")
+  kmSevero          Int     @default(5000)  @map("km_severo")
+
+  // Diferencial / Câmbio
+  saeDiferencial    String? @map("sae_diferencial")
+  apiDiferencial    String? @map("api_diferencial")
+  litrosDiferencial Float?  @map("litros_diferencial")
+
+  // Filtros
+  filtroOleoRef     String? @map("filtro_oleo_ref")
+  filtroArRef       String? @map("filtro_ar_ref")
+  filtroCombRef     String? @map("filtro_comb_ref")
+  filtroArCondRef   String? @map("filtro_ar_cond_ref")
+
+  // Outros
+  marcasAutorizadas String? @map("marcas_autorizadas")
+  fluidoFreio       String? @map("fluido_freio")
+  direcao           String?
+  torqueRoda        String? @map("torque_roda")
+  reducaoRef        String? @map("reducao_ref")
+  observacoes       String?
+
+  @@map("especificacoes_veiculo")
+  @@unique([montadora, modeloRef, motorRef, anoInicio])
+  @@index([montadora])
+  @@index([tipoVeiculo])
+}
+
+// ═══════════════════════════════════════════════
+// AUDITORIA E MENSAGERIA
+// ═══════════════════════════════════════════════
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  timestamp   DateTime @default(now())
+  usuarioId   Int?     @map("usuario_id")
+  acao        String
+  entidade    String
+  entidadeId  String   @map("entidade_id")
+  campo       String?
+  valorAntes  String?  @map("valor_antes")
+  valorDepois String?  @map("valor_depois")
+  /// Mapa campo → { antes, depois } em operações sensíveis
+  diff        Json?
+  userAgent   String?  @map("user_agent")
+  ip          String?
+
+  @@map("audit_logs")
+  @@index([entidade, entidadeId])
+  @@index([usuarioId])
+  @@index([timestamp])
+}
+
+model OutboxMessage {
+  id           Int       @id @default(autoincrement())
+  createdAt    DateTime  @default(now()) @map("created_at")
+  scheduledFor DateTime? @map("scheduled_for")
+  tipo         String
+  destino      String
+  payload      Json
+  dedupeKey    String?   @unique @map("dedupe_key")
+  status       String    @default("pending")
+  tentativas   Int       @default(0)
+  lastError    String?   @map("last_error")
+  sentAt       DateTime? @map("sent_at")
+
+  @@index([status, scheduledFor])
+  @@map("outbox_messages")
+}
